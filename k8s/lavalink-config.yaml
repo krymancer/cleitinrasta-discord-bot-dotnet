@@ -27,11 +27,14 @@ data:
         # visitorData pair from 1.18.2 is gone on this plugin.
         remotePot:
           url: "http://webpo-generator.discord-bot.svc.cluster.local:8080"
-        # WEBEMBEDDED first: it gets a direct googlevideo URL and plays the
-        # whole track. WEB / MWEB / TV fall into SABR streams whose attestation
-        # never completes, so they cut out ~60s in (the "music stops" bug).
-        # Clients that cannot play are skipped; search still uses MUSIC/WEB.
+        # VISIONOS first: it gets a direct googlevideo URL (no PoToken, no
+        # cipher) and plays the whole track. Since Dec 2026 every web client
+        # (WEBEMBEDDED, WEB, MWEB, TV) gets a SABR stream that stops after 60s
+        # while attestation is "pending" (the "music stops" bug).
+        # VISIONOS is playback-only; loading and search use the clients below.
+        # Age-restricted videos still need TV + OAuth.
         clients:
+          - VISIONOS
           - WEBEMBEDDED
           - MUSIC
           - MWEB

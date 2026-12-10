@@ -32,7 +32,7 @@ Logs showed `Generating remote pot for content binding: dQw4w9WgXcQ`.
 
 ## Deploy via Argo
 
-1. Merge to `main` so `third_party/youtube-plugin-pr229-1ddb648.jar` is
+1. Merge to `main` so `third_party/youtube-plugin-pr229-1ddb648-visionos.jar` is
    fetchable from GitHub raw (the Lavalink initContainer URL points at `main`).
 2. Sync Argo app **`discord-bot`** (path `k8s`, dest `main`). Enable **prune**
    so `bgutil-pot-provider` / `potoken-renew` / `potoken-renewer` go away.
@@ -89,3 +89,38 @@ Fix: plugin bumped to PR 229 head `1ddb648`, where `WEB_EMBEDDED_PLAYER`
 mints a visitor-bound PoToken and gets a direct (non-SABR) URL. `WEBEMBEDDED`
 now comes first in `clients`. A local full-decode test on `1ddb648` played
 4/4 videos end to end on `WEBEMBEDDED`; `WEB` and `TV` still stopped at 60s.
+
+## Music stops at exactly 1:00 again (fixed 2026-12-09)
+
+Around 2026-12-09 YouTube started leaving SABR attestation "pending" for
+anonymous web clients. Each SABR session hands out exactly 60s of audio, then
+returns nothing (or drops the connection), so every song ended at ~1:00. Lavalink
+logs `SABR attestation pending` right after `Starting SABR track from client
+WEB_EMBEDDED_PLAYER`, then `EOFException`, and the bot posts "A song stopped
+early".
+
+Measured from the cluster's network with a full-decode harness (no Discord, no
+real-time pacing), same plugin and webpo-generator:
+
+| client | result |
+| --- | --- |
+| `WEBEMBEDDED`, `WEB`, `MWEB` | stop at 60s on every song tried (10/10 that played fine on Dec 7) |
+| `TV` + OAuth | stops at 60s |
+| `TVHTML5_SIMPLY`, `ANDROID_VR` (1.65.10, with and without GVS PoToken) | 403 |
+| **`VISIONOS`** | **full length, 7/7 songs**; seek works |
+
+Things that did **not** help: binding the PoToken to the video id instead of
+visitor data, a freshly started webpo-generator, and reopening a SABR session at
+the cut-off point (the new session also returns nothing past 60s).
+
+yt-dlp hit the same change and switched its default clients to `tv_samsung` +
+`visionos` on 2026-12-06. `third_party/patches/0001-add-visionos-client.patch`
+adds that client to the plugin: `clientName` `VISIONOS`, `clientVersion` `1.02`,
+no PoToken, no player script. It is playback-only (it never loads or searches,
+so titles and thumbnails still come from the other clients) and sits first in
+`clients`. "Made for kids" and age-restricted videos are not available on it;
+those fall through to the other clients (`TV` + OAuth for age-restricted).
+
+If this breaks again, compare with yt-dlp first: `uvx yt-dlp@latest -f
+bestaudio <url>` prints which player API client it used.
+
