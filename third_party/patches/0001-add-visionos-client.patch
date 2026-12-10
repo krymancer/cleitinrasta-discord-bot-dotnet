@@ -1,0 +1,93 @@
+From: cleitinrasta
+Date: Wed, 9 Dec 2026 21:38:56 -0300
+Subject: [PATCH] Add VISIONOS playback client
+
+---
+ .../lavalink/youtube/clients/VisionOs.java    | 52 +++++++++++++++++++
+ .../youtube/plugin/ClientProviderV3.java      |  1 +
+ .../youtube/plugin/ClientProviderV4.java      |  1 +
+ 3 files changed, 54 insertions(+)
+ create mode 100644 common/src/main/java/dev/lavalink/youtube/clients/VisionOs.java
+
+diff --git a/common/src/main/java/dev/lavalink/youtube/clients/VisionOs.java b/common/src/main/java/dev/lavalink/youtube/clients/VisionOs.java
+new file mode 100644
+index 0000000..2436ee1
+--- /dev/null
++++ b/common/src/main/java/dev/lavalink/youtube/clients/VisionOs.java
+@@ -0,0 +1,52 @@
++package dev.lavalink.youtube.clients;
++
++import com.sedmelluq.discord.lavaplayer.tools.io.HttpInterface;
++import org.jetbrains.annotations.NotNull;
++
++/**
++ * The YouTube app for Apple Vision Pro. Since December 2026 it is the client yt-dlp relies on when
++ * no JS runtime or PoToken is available: its player response carries direct googlevideo URLs that
++ * play in full without a PoToken, signature or n-parameter transform, whereas every web client is
++ * moved to SABR streams that stop after 60 seconds unless attestation succeeds.
++ *
++ * <p>Used for playback only. Search, playlists and video metadata keep coming from the other
++ * clients (which also provide thumbnails). "Made for kids" videos are not available here.
++ */
++public class VisionOs extends Android {
++    public static String CLIENT_VERSION = "1.02";
++
++    public static ClientConfig BASE_CONFIG = new ClientConfig()
++        .withUserAgent("Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15")
++        .withClientName("VISIONOS")
++        .withClientField("clientVersion", CLIENT_VERSION)
++        .withClientField("deviceMake", "Apple")
++        .withClientField("deviceModel", "RealityDevice17,1")
++        .withClientField("osName", "visionOS")
++        .withClientField("osVersion", "26.5.23O471");
++
++    public VisionOs() {
++        this(ClientOptions.DEFAULT);
++    }
++
++    public VisionOs(@NotNull ClientOptions options) {
++        super(options, false);
++    }
++
++    @Override
++    @NotNull
++    protected ClientConfig getBaseClientConfig(@NotNull HttpInterface httpInterface) {
++        return BASE_CONFIG.copy();
++    }
++
++    @Override
++    @NotNull
++    public String getIdentifier() {
++        return BASE_CONFIG.getName();
++    }
++
++    @Override
++    public boolean canHandleRequest(@NotNull String identifier) {
++        // Playback only: format loading does not go through canHandleRequest.
++        return false;
++    }
++}
+diff --git a/plugin/src/main/java/dev/lavalink/youtube/plugin/ClientProviderV3.java b/plugin/src/main/java/dev/lavalink/youtube/plugin/ClientProviderV3.java
+index 93518f5..a439f4a 100644
+--- a/plugin/src/main/java/dev/lavalink/youtube/plugin/ClientProviderV3.java
++++ b/plugin/src/main/java/dev/lavalink/youtube/plugin/ClientProviderV3.java
+@@ -16,6 +16,7 @@ public class ClientProviderV3 implements ClientProvider {
+         IOS(Ios::new),
+         MUSIC(Music::new),
+         TV(Tv::new),
++        VISIONOS(VisionOs::new),
+         WEB(Web::new),
+         WEBEMBEDDED(WebEmbedded::new),
+         MWEB(MWeb::new),
+diff --git a/plugin/src/main/java/dev/lavalink/youtube/plugin/ClientProviderV4.java b/plugin/src/main/java/dev/lavalink/youtube/plugin/ClientProviderV4.java
+index b669fb9..a78b206 100644
+--- a/plugin/src/main/java/dev/lavalink/youtube/plugin/ClientProviderV4.java
++++ b/plugin/src/main/java/dev/lavalink/youtube/plugin/ClientProviderV4.java
+@@ -16,6 +16,7 @@ public class ClientProviderV4 implements ClientProvider {
+         IOS(IosWithThumbnail::new),
+         MUSIC(MusicWithThumbnail::new),
+         TV(Tv::new), // This has no WithThumbnail companion as it's a playback-only client.
++        VISIONOS(VisionOs::new), // Playback-only as well, see VisionOs.
+         WEB(WebWithThumbnail::new),
+         WEBEMBEDDED(WebEmbeddedWithThumbnail::new),
+         MWEB(MWebWithThumbnail::new),

@@ -1,4 +1,4 @@
-# Official Lavalink with the PR 229 youtube-plugin baked in.
+# Official Lavalink with the PR 229 youtube-plugin (+ VISIONOS client) baked in.
 # Used by docker-compose and by CI as an optional image; cluster manifests prefer the
 # official image plus an initContainer that copies the vendored JAR so a new GHCR
 # package is not required for rollback to ghcr.io/lavalink-devs/lavalink:4.
@@ -10,4 +10,4 @@ USER root
 RUN mkdir -p /opt/Lavalink/plugins && chown lavalink:lavalink /opt/Lavalink/plugins
 USER lavalink
 
-COPY --chown=lavalink:lavalink third_party/youtube-plugin-pr229-1ddb648.jar /opt/Lavalink/plugins/youtube-plugin.jar
+COPY --chown=lavalink:lavalink third_party/youtube-plugin-pr229-1ddb648-visionos.jar /opt/Lavalink/plugins/youtube-plugin.jar

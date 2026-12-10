@@ -15,8 +15,9 @@ plugins:
       userAgent: "cleitinrasta-local"
     remotePot:
       url: "http://webpo:8080"
-    # WEBEMBEDDED first: WEB / MWEB / TV use SABR and stop ~60s in.
+    # VISIONOS first (playback only): the web clients use SABR and stop ~60s in.
     clients:
+      - VISIONOS
       - WEBEMBEDDED
       - MUSIC
       - MWEB
