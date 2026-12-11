@@ -29,7 +29,8 @@ public sealed class MusicPlaybackService(
         var player = result.Player;
         player.TextChannelId = textChannelId;
 
-        var tracksResult = await audioService.Tracks.LoadTracksAsync(query.Trim(), TrackSearchMode.YouTube);
+        query = PlayQuery.Normalize(query);
+        var tracksResult = await audioService.Tracks.LoadTracksAsync(query, TrackSearchMode.YouTube);
 
         if (tracksResult.IsPlaylist)
         {
