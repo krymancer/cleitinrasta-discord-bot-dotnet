@@ -39,9 +39,10 @@ public sealed class PlayQueryAutocomplete(
         }
 
         // Links are played as-is; nothing useful to suggest.
-        if (Uri.TryCreate(input, UriKind.Absolute, out _))
+        var link = PlayQuery.Normalize(input);
+        if (Uri.TryCreate(link, UriKind.Absolute, out _))
         {
-            Add(input, input);
+            Add(link, link);
             return choices;
         }
 
