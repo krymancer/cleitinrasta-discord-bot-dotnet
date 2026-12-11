@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Rebuild third_party/youtube-plugin-pr229-1ddb648-visionos.jar: youtube-source PR 229
-# plus third_party/patches (the VISIONOS playback client). Needs a JDK 17+, or run it in
+# Rebuild third_party/youtube-plugin-pr229-1ddb648-patched.jar: youtube-source PR 229
+# plus third_party/patches (VISIONOS client, visitor id refresh). Needs a JDK 17+, or run it in
 # eclipse-temurin:17-jdk.
 set -euo pipefail
 
 SHA="${YOUTUBE_SOURCE_SHA:-1ddb648257d5b547aa1e2dfb8104edf6cb1089be}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-DEST="$ROOT/third_party/youtube-plugin-pr229-1ddb648-visionos.jar"
+DEST="$ROOT/third_party/youtube-plugin-pr229-1ddb648-patched.jar"
 WORKDIR="$(mktemp -d)"
 trap 'rm -rf "$WORKDIR"' EXIT
 
