@@ -32,7 +32,7 @@ Logs showed `Generating remote pot for content binding: dQw4w9WgXcQ`.
 
 ## Deploy via Argo
 
-1. Merge to `main` so `third_party/youtube-plugin-pr229-1ddb648-visionos.jar` is
+1. Merge to `main` so `third_party/youtube-plugin-pr229-1ddb648-patched.jar` is
    fetchable from GitHub raw (the Lavalink initContainer URL points at `main`).
 2. Sync Argo app **`discord-bot`** (path `k8s`, dest `main`). Enable **prune**
    so `bgutil-pot-provider` / `potoken-renew` / `potoken-renewer` go away.
@@ -124,3 +124,22 @@ those fall through to the other clients (`TV` + OAuth for age-restricted).
 If this breaks again, compare with yt-dlp first: `uvx yt-dlp@latest -f
 bestaudio <url>` prints which player API client it used.
 
+
+## Songs stop at ~1:00 after Lavalink has been up a day or two (fixed 2026-12-11)
+
+Two days after the VISIONOS fix, songs cut out at about a minute again. Lavalink
+logged `Client "VISIONOS" failed during playback` with `Not success status code:
+403`, then fell back to `WEB_EMBEDDED_PLAYER`, whose SABR stream ends at 60s.
+
+The VISIONOS URL itself was fine for the first 1 MiB and returned 403 for any
+byte past 1,048,575 (about a minute of opus). A fresh visitor id got an uncapped
+URL from the same IP; the visitor id Lavalink had fetched at startup (40h
+earlier) got a capped one every time, with or without the embed context.
+
+Cause: `YoutubeAccessTokenTracker.getVisitorId()` in the plugin checked
+`now - lastUpdate < INTERVAL` instead of `>=`, so the visitor id was fetched
+once at startup and never refreshed. `third_party/patches/0002-refresh-visitor-id.patch`
+fixes the check, so it is refreshed at most every 10 minutes, on use.
+
+If it happens again before a deploy, restarting Lavalink gets a new visitor id:
+`kubectl rollout restart -n discord-bot deploy/lavalink`.

@@ -1,0 +1,32 @@
+From: cleitinrasta
+Date: Fri, 11 Dec 2026 13:55:05 -0300
+Subject: [PATCH] Refresh the YouTube visitor id every 10 minutes
+
+---
+ .../lavalink/youtube/http/YoutubeAccessTokenTracker.java  | 8 ++++++--
+ 1 file changed, 6 insertions(+), 2 deletions(-)
+
+diff --git a/common/src/main/java/dev/lavalink/youtube/http/YoutubeAccessTokenTracker.java b/common/src/main/java/dev/lavalink/youtube/http/YoutubeAccessTokenTracker.java
+index 69c4053..4b2a3db 100644
+--- a/common/src/main/java/dev/lavalink/youtube/http/YoutubeAccessTokenTracker.java
++++ b/common/src/main/java/dev/lavalink/youtube/http/YoutubeAccessTokenTracker.java
+@@ -34,13 +34,17 @@ public class YoutubeAccessTokenTracker {
+ 
+   /**
+    * Updates the visitor id if more than {@link #VISITOR_ID_REFRESH_INTERVAL} time has passed since last updated.
++   *
++   * <p>The outer check used to be inverted ({@code < INTERVAL}), so after the first fetch the visitor
++   * id was never refreshed. YouTube caps the googlevideo URLs it hands to an old visitor id at 1 MiB
++   * (about a minute of audio), so after a day or two of uptime every track stopped early.
+    */
+   public String getVisitorId() {
+     long now = System.currentTimeMillis();
+ 
+-    if (visitorId == null || now - lastVisitorIdUpdate < VISITOR_ID_REFRESH_INTERVAL) {
++    if (visitorId == null || now - lastVisitorIdUpdate >= VISITOR_ID_REFRESH_INTERVAL) {
+       synchronized (tokenLock) {
+-        if (now - lastVisitorIdUpdate < VISITOR_ID_REFRESH_INTERVAL) {
++        if (visitorId != null && now - lastVisitorIdUpdate < VISITOR_ID_REFRESH_INTERVAL) {
+           log.debug("YouTube visitor id was recently updated, not updating again right away.");
+           return visitorId;
+         }

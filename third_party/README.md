@@ -1,6 +1,6 @@
-# Vendored YouTube plugin (PR 229 + VISIONOS)
+# Vendored YouTube plugin (PR 229 + patches)
 
-`youtube-plugin-pr229-1ddb648-visionos.jar` is the Lavalink plugin built from
+`youtube-plugin-pr229-1ddb648-patched.jar` is the Lavalink plugin built from
 [lavalink-devs/youtube-source#229](https://github.com/lavalink-devs/youtube-source/pull/229)
 (`ashton045/youtube-source` `feat/sabr-support` at
 `1ddb648257d5b547aa1e2dfb8104edf6cb1089be`) with `patches/` applied on top.
@@ -13,6 +13,11 @@ which mints a **per-video / GVS PoToken** from
 (the YouTube app for Apple Vision Pro, same request shape as yt-dlp's `visionos`
 client). It gets direct googlevideo URLs that play in full with no PoToken or
 cipher; see `docs/youtube-playback.md`.
+
+`patches/0002-refresh-visitor-id.patch` fixes the plugin's visitor id refresh,
+which never ran after the first fetch. YouTube caps the URLs it gives an old
+visitor id at 1 MiB, so songs stopped at about a minute once Lavalink had been
+up for a day or two.
 
 ## How this JAR was built
 
@@ -28,7 +33,7 @@ webpo-generator, so tests are skipped). It needs JDK 17+; without one, run it in
 SHA-256:
 
 ```
-48aa64fbb0e51a9fedfd95575c6b760eb8bab02be9491147f323faa9ed29e69c
+8c0302bd48403935d9f99a51d80828bc62136c173047d8eb8a1ef53d41c041a2
 ```
 
 The checksum is pinned in `k8s/deployment.yaml` (`PLUGIN_SHA256`). Update both

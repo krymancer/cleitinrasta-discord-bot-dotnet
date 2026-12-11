@@ -16,7 +16,7 @@ spec:
         app: lavalink
     spec:
       initContainers:
-        # Official Lavalink image + this JAR (PR 229 + VISIONOS client). Checksum pins the vendored file.
+        # Official Lavalink image + this JAR (PR 229 + third_party/patches). Checksum pins the vendored file.
         - name: fetch-youtube-plugin
           image: alpine:3.20
           command: ["sh", "-c"]
@@ -29,9 +29,9 @@ spec:
               echo "$PLUGIN_SHA256  /plugins/youtube-plugin.jar" | sha256sum -c
           env:
             - name: PLUGIN_URL
-              value: "https://raw.githubusercontent.com/krymancer/cleitinrasta-discord-bot-dotnet/main/third_party/youtube-plugin-pr229-1ddb648-visionos.jar"
+              value: "https://raw.githubusercontent.com/krymancer/cleitinrasta-discord-bot-dotnet/main/third_party/youtube-plugin-pr229-1ddb648-patched.jar"
             - name: PLUGIN_SHA256
-              value: "48aa64fbb0e51a9fedfd95575c6b760eb8bab02be9491147f323faa9ed29e69c"
+              value: "8c0302bd48403935d9f99a51d80828bc62136c173047d8eb8a1ef53d41c041a2"
           volumeMounts:
             - name: plugins
               mountPath: /plugins
