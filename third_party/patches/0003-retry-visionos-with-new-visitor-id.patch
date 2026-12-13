@@ -1,0 +1,128 @@
+From be78b94adb823d6eb24533a21f2f569145c7064c Mon Sep 17 00:00:00 2001
+From: cleitinrasta <cleitinrasta@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 00:04:55 -0300
+Subject: [PATCH] Retry VISIONOS with a fresh visitor id when its stream URL is
+ refused
+
+---
+ .../http/YoutubeAccessTokenTracker.java       | 15 +++++++
+ .../http/YoutubeHttpContextFilter.java        |  5 +++
+ .../youtube/track/YoutubeAudioTrack.java      | 39 ++++++++++++++++++-
+ 3 files changed, 58 insertions(+), 1 deletion(-)
+
+diff --git a/common/src/main/java/dev/lavalink/youtube/http/YoutubeAccessTokenTracker.java b/common/src/main/java/dev/lavalink/youtube/http/YoutubeAccessTokenTracker.java
+index 4b2a3db..27bb3cd 100644
+--- a/common/src/main/java/dev/lavalink/youtube/http/YoutubeAccessTokenTracker.java
++++ b/common/src/main/java/dev/lavalink/youtube/http/YoutubeAccessTokenTracker.java
+@@ -66,6 +66,21 @@ public class YoutubeAccessTokenTracker {
+     return visitorId;
+   }
+ 
++  /**
++   * Forgets {@code rejected} so the next {@link #getVisitorId()} fetches a new one. About one fresh
++   * visitor id in ten gets googlevideo URLs that YouTube caps at 1 MiB (the stream 403s right away
++   * or about a minute in), and without this the bad id would be kept for the full refresh interval.
++   * Does nothing if the visitor id has already changed, so concurrent failures refetch only once.
++   */
++  public void discardVisitorId(@NotNull String rejected) {
++    synchronized (tokenLock) {
++      if (rejected.equals(visitorId)) {
++        log.info("Discarding YouTube visitor id {}: its stream URLs are being refused.", visitorId);
++        lastVisitorIdUpdate = 0;
++      }
++    }
++  }
++
+   public boolean isTokenFetchContext(@NotNull HttpClientContext context) {
+     return context.removeAttribute(TOKEN_FETCH_CONTEXT_ATTRIBUTE) == Boolean.TRUE;
+   }
+diff --git a/common/src/main/java/dev/lavalink/youtube/http/YoutubeHttpContextFilter.java b/common/src/main/java/dev/lavalink/youtube/http/YoutubeHttpContextFilter.java
+index 9de2b42..573e896 100644
+--- a/common/src/main/java/dev/lavalink/youtube/http/YoutubeHttpContextFilter.java
++++ b/common/src/main/java/dev/lavalink/youtube/http/YoutubeHttpContextFilter.java
+@@ -42,6 +42,11 @@ public class YoutubeHttpContextFilter extends BaseYoutubeHttpContextFilter {
+     return tokenTracker.getVisitorId();
+   }
+ 
++  /** See {@link YoutubeAccessTokenTracker#discardVisitorId(String)}. */
++  public void discardVisitorData(@NotNull String rejected) {
++    tokenTracker.discardVisitorId(rejected);
++  }
++
+   public void setOauth2Handler(@NotNull YoutubeOauth2Handler oauth2Handler) {
+     this.oauth2Handler = oauth2Handler;
+   }
+diff --git a/common/src/main/java/dev/lavalink/youtube/track/YoutubeAudioTrack.java b/common/src/main/java/dev/lavalink/youtube/track/YoutubeAudioTrack.java
+index 3f8ec34..48f7641 100644
+--- a/common/src/main/java/dev/lavalink/youtube/track/YoutubeAudioTrack.java
++++ b/common/src/main/java/dev/lavalink/youtube/track/YoutubeAudioTrack.java
+@@ -15,6 +15,7 @@ import com.sedmelluq.discord.lavaplayer.track.playback.LocalAudioTrackExecutor;
+ import dev.lavalink.youtube.*;
+ import dev.lavalink.youtube.UrlTools.UrlInfo;
+ import dev.lavalink.youtube.cipher.ScriptExtractionException;
++import dev.lavalink.youtube.clients.VisionOs;
+ import dev.lavalink.youtube.clients.skeleton.Client;
+ import dev.lavalink.youtube.sabr.FormatId;
+ import dev.lavalink.youtube.sabr.SabrClientInfo;
+@@ -49,6 +50,8 @@ public class YoutubeAudioTrack extends DelegatedAudioTrack {
+   // If an error is thrown and the executor's position is larger than this number,
+   // the stream URL will not be renewed.
+   public static long BAD_STREAM_POSITION_THRESHOLD_MS = 3000;
++  // Retries with a fresh visitor id when a stream URL is refused. Roughly 1 in 10 visitor ids is bad.
++  private static final int VISITOR_RETRIES = 2;
+ 
+   private final YoutubeAudioSourceManager sourceManager;
+ 
+@@ -119,7 +122,7 @@ public class YoutubeAudioTrack extends DelegatedAudioTrack {
+         httpInterface.getContext().setAttribute(Client.OAUTH_CLIENT_ATTRIBUTE, client.supportsOAuth());
+ 
+         try {
+-          processWithClient(localExecutor, httpInterface, client, 0);
++          processWithVisitorRetry(localExecutor, httpInterface, client);
+           return;
+         } catch (CannotBeLoaded e) {
+           throw e;
+@@ -151,6 +154,40 @@ public class YoutubeAudioTrack extends DelegatedAudioTrack {
+     }
+   }
+ 
++  /**
++   * Plays with {@code client}. If its stream URL is refused (403) before any audio was played, the
++   * VISIONOS visitor id may be one whose URLs YouTube caps at 1 MiB: swap it for a fresh one and try the same
++   * client again, up to {@link #VISITOR_RETRIES} times, before falling back to the next client
++   * (whose SABR stream would stop after a minute).
++   */
++  private void processWithVisitorRetry(LocalAudioTrackExecutor localExecutor,
++                                       HttpInterface httpInterface,
++                                       Client client) throws CannotBeLoaded, Exception {
++    for (int attempt = 0; ; attempt++) {
++      String visitorData = sourceManager.getVisitorData();
++
++      try {
++        processWithClient(localExecutor, httpInterface, client, 0);
++        return;
++      } catch (CannotBeLoaded e) {
++        throw e;
++      } catch (Exception e) {
++        boolean refused = "Not success status code: 403".equals(e.getMessage());
++
++        // Only VISIONOS: the web clients' URLs are refused for other reasons, and discarding a good
++        // visitor id on their account would just cost a refetch.
++        if (!(client instanceof VisionOs) || !refused || visitorData == null || attempt >= VISITOR_RETRIES
++            || localExecutor.getPosition() >= BAD_STREAM_POSITION_THRESHOLD_MS) {
++          throw e;
++        }
++
++        log.info("Client \"{}\" stream was refused (403), retrying {} with a new visitor id",
++            client.getIdentifier(), getIdentifier());
++        sourceManager.getContextFilter().discardVisitorData(visitorData);
++      }
++    }
++  }
++
+   private void processWithClient(LocalAudioTrackExecutor localExecutor,
+                                  HttpInterface httpInterface,
+                                  Client client,
+-- 
+2.56.1
+

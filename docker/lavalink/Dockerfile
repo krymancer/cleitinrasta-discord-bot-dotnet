@@ -10,4 +10,4 @@ USER root
 RUN mkdir -p /opt/Lavalink/plugins && chown lavalink:lavalink /opt/Lavalink/plugins
 USER lavalink
 
-COPY --chown=lavalink:lavalink third_party/youtube-plugin-pr229-1ddb648-patched.jar /opt/Lavalink/plugins/youtube-plugin.jar
+COPY --chown=lavalink:lavalink third_party/youtube-plugin-pr229-1ddb648-p3.jar /opt/Lavalink/plugins/youtube-plugin.jar
