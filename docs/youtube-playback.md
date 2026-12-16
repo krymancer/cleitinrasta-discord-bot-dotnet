@@ -32,7 +32,7 @@ Logs showed `Generating remote pot for content binding: dQw4w9WgXcQ`.
 
 ## Deploy via Argo
 
-1. Merge to `main` so `third_party/youtube-plugin-pr229-1ddb648-patched.jar` is
+1. Merge to `main` so `third_party/youtube-plugin-pr229-1ddb648-p3.jar` is
    fetchable from GitHub raw (the Lavalink initContainer URL points at `main`).
 2. Sync Argo app **`discord-bot`** (path `k8s`, dest `main`). Enable **prune**
    so `bgutil-pot-provider` / `potoken-renew` / `potoken-renewer` go away.
@@ -143,3 +143,29 @@ fixes the check, so it is refreshed at most every 10 minutes, on use.
 
 If it happens again before a deploy, restarting Lavalink gets a new visitor id:
 `kubectl rollout restart -n discord-bot deploy/lavalink`.
+
+## Songs stop at ~1:00 for ten minutes at a time (fixed 2026-12-13)
+
+With the refresh fixed, songs still cut out at about a minute in bursts. Every
+track logged `Client "VISIONOS" failed during playback` with `Not success status
+code: 403` on the very first request, fell back to `WEB_EMBEDDED_PLAYER` (SABR,
+stops at 60s), and the failures started right after a `Updating YouTube visitor
+id succeeded` line.
+
+Some visitor ids are bad from birth: YouTube caps every VISIONOS URL it hands
+them at 1 MiB. Lavalink asks for the whole file in one range, so a capped URL is
+refused straight away. Probing from the cluster's IP, about 1 in 10 fresh visitor
+ids was capped (both the `ANDROID /visitor_id` endpoint the plugin uses and the
+web `guide` endpoint), and a capped id stayed capped on every retry. The plugin
+then kept that id for the full 10-minute refresh interval.
+
+`third_party/patches/0003-retry-visionos-with-new-visitor-id.patch`: when the
+VISIONOS stream is refused (403) before 3s of playback, Lavalink discards the
+visitor id, fetches a new one and retries VISIONOS, up to twice, before falling
+back to the next client. Lavalink logs `stream was refused (403), retrying <id>
+with a new visitor id` when that happens. A full-decode test with a known-capped
+visitor id forced in played 248/248s after one retry.
+
+To check whether a visitor id is capped, take the VISIONOS `Range URL:` from the
+Lavalink debug log, drop its `&range=` parameter and request `&range=0-65535`
+and `&range=1100000-1165535`: 200 then 403 means capped.

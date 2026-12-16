@@ -1,6 +1,6 @@
 # Vendored YouTube plugin (PR 229 + patches)
 
-`youtube-plugin-pr229-1ddb648-patched.jar` is the Lavalink plugin built from
+`youtube-plugin-pr229-1ddb648-p3.jar` is the Lavalink plugin built from
 [lavalink-devs/youtube-source#229](https://github.com/lavalink-devs/youtube-source/pull/229)
 (`ashton045/youtube-source` `feat/sabr-support` at
 `1ddb648257d5b547aa1e2dfb8104edf6cb1089be`) with `patches/` applied on top.
@@ -19,6 +19,11 @@ which never ran after the first fetch. YouTube caps the URLs it gives an old
 visitor id at 1 MiB, so songs stopped at about a minute once Lavalink had been
 up for a day or two.
 
+`patches/0003-retry-visionos-with-new-visitor-id.patch` retries VISIONOS with a
+fresh visitor id when its stream URL is refused. About 1 in 10 visitor ids gets
+URLs capped at 1 MiB, and without this one would break playback until the next
+10-minute refresh.
+
 ## How this JAR was built
 
 ```bash
@@ -33,7 +38,7 @@ webpo-generator, so tests are skipped). It needs JDK 17+; without one, run it in
 SHA-256:
 
 ```
-8c0302bd48403935d9f99a51d80828bc62136c173047d8eb8a1ef53d41c041a2
+26e3dbcf7b2230ba1b0935a3435b7fd10b9ebdcb61883c9f522039a2a8f1bc01
 ```
 
 The checksum is pinned in `k8s/deployment.yaml` (`PLUGIN_SHA256`). Update both
