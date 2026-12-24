@@ -1,0 +1,440 @@
+From 3c248162f9908b08256ba44fa961678e78ec4bc7 Mon Sep 17 00:00:00 2001
+From: cleitinrasta <cleitinrasta@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 20:44:09 -0300
+Subject: [PATCH] Fall back to a yt-dlp service when the clients fail
+
+---
+ .../youtube/YoutubeAudioSourceManager.java    |  13 ++
+ .../youtube/YoutubeSourceOptions.java         |  11 ++
+ .../dev/lavalink/youtube/YtdlpFallback.java   |  83 +++++++++++++
+ .../youtube/track/YoutubeAudioTrack.java      | 114 ++++++++++++++++--
+ .../youtube/plugin/YoutubeConfig.java         |   9 ++
+ .../youtube/plugin/YoutubePluginLoader.java   |   7 ++
+ .../youtube/plugin/YoutubeRestHandler.java    |   7 ++
+ .../plugin/YoutubeYtdlpFallbackConfig.java    |  13 ++
+ 8 files changed, 245 insertions(+), 12 deletions(-)
+ create mode 100644 common/src/main/java/dev/lavalink/youtube/YtdlpFallback.java
+ create mode 100644 plugin/src/main/java/dev/lavalink/youtube/plugin/YoutubeYtdlpFallbackConfig.java
+
+diff --git a/common/src/main/java/dev/lavalink/youtube/YoutubeAudioSourceManager.java b/common/src/main/java/dev/lavalink/youtube/YoutubeAudioSourceManager.java
+index 3ecd12f..c064738 100644
+--- a/common/src/main/java/dev/lavalink/youtube/YoutubeAudioSourceManager.java
++++ b/common/src/main/java/dev/lavalink/youtube/YoutubeAudioSourceManager.java
+@@ -81,6 +81,7 @@ public class YoutubeAudioSourceManager implements AudioSourceManager {
+     protected YoutubeHttpContextFilter contextFilter;
+     protected CipherManager cipherManager;
+     protected RemotePoToken remotePoToken;
++    protected YtdlpFallback ytdlpFallback;
+ 
+     public YoutubeAudioSourceManager() {
+         this(true);
+@@ -164,6 +165,9 @@ public class YoutubeAudioSourceManager implements AudioSourceManager {
+         if (!DataFormatTools.isNullOrEmpty(options.getRemotePoTokenUrl())) {
+             this.remotePoToken = new RemotePoToken(options.getRemotePoTokenUrl(), options.getRemotePoTokenPassword());
+         }
++        if (!DataFormatTools.isNullOrEmpty(options.getYtdlpFallbackUrl())) {
++            this.ytdlpFallback = new YtdlpFallback(options.getYtdlpFallbackUrl());
++        }
+     }
+ 
+     @Override
+@@ -185,6 +189,11 @@ public class YoutubeAudioSourceManager implements AudioSourceManager {
+         }
+     }
+ 
++    @Nullable
++    public YtdlpFallback getYtdlpFallback() {
++        return ytdlpFallback;
++    }
++
+     @Nullable
+     public String getVisitorData() {
+         return contextFilter.getVisitorData();
+@@ -496,6 +505,10 @@ public class YoutubeAudioSourceManager implements AudioSourceManager {
+     @Override
+     public void shutdown() {
+         ExceptionTools.closeWithWarnings(httpInterfaceManager);
++
++        if (ytdlpFallback != null) {
++            ExceptionTools.closeWithWarnings(ytdlpFallback);
++        }
+     }
+ 
+     @FunctionalInterface
+diff --git a/common/src/main/java/dev/lavalink/youtube/YoutubeSourceOptions.java b/common/src/main/java/dev/lavalink/youtube/YoutubeSourceOptions.java
+index f54be45..b262fd1 100644
+--- a/common/src/main/java/dev/lavalink/youtube/YoutubeSourceOptions.java
++++ b/common/src/main/java/dev/lavalink/youtube/YoutubeSourceOptions.java
+@@ -11,6 +11,7 @@ public class YoutubeSourceOptions {
+     private String remoteCipherUserAgent;
+     private String remotePoTokenUrl;
+     private String remotePoTokenPassword;
++    private String ytdlpFallbackUrl;
+ 
+     public boolean isAllowSearch() {
+         return allowSearch;
+@@ -75,5 +76,15 @@ public class YoutubeSourceOptions {
+         return remotePoTokenPassword;
+     }
+ 
++    public YoutubeSourceOptions setYtdlpFallback(@Nullable String url) {
++        this.ytdlpFallbackUrl = url;
++        return this;
++    }
++
++    @Nullable
++    public String getYtdlpFallbackUrl() {
++        return ytdlpFallbackUrl;
++    }
++
+ 
+ }
+diff --git a/common/src/main/java/dev/lavalink/youtube/YtdlpFallback.java b/common/src/main/java/dev/lavalink/youtube/YtdlpFallback.java
+new file mode 100644
+index 0000000..80220b1
+--- /dev/null
++++ b/common/src/main/java/dev/lavalink/youtube/YtdlpFallback.java
+@@ -0,0 +1,83 @@
++package dev.lavalink.youtube;
++
++import com.sedmelluq.discord.lavaplayer.tools.io.HttpClientTools;
++import com.sedmelluq.discord.lavaplayer.tools.io.HttpInterface;
++import com.sedmelluq.discord.lavaplayer.tools.io.HttpInterfaceManager;
++import org.apache.http.client.config.RequestConfig;
++import org.jetbrains.annotations.NotNull;
++import org.slf4j.Logger;
++import org.slf4j.LoggerFactory;
++
++import java.io.Closeable;
++import java.io.IOException;
++import java.net.URI;
++
++/**
++ * A service that downloads a video's audio with yt-dlp and serves it over HTTP
++ * ({@code GET /audio/{videoId}}). Used when the first client can't play a track, or stops part-way
++ * through it.
++ *
++ * <p>Also remembers whether the clients are broken in general: after {@link #FAILURES_TO_PREFER}
++ * tracks in a row needed the fallback, it is used first for {@link #PREFER_MS} so that listeners
++ * don't hit the same failure on every song. When that expires the clients get one try again.
++ */
++public final class YtdlpFallback implements Closeable {
++    private static final Logger log = LoggerFactory.getLogger(YtdlpFallback.class);
++
++    private static final int CONNECT_TIMEOUT_MS = 3000;
++    // The service answers once the download is complete, which takes a while for hour-long videos.
++    private static final int RESPONSE_TIMEOUT_MS = 120_000;
++    private static final int FAILURES_TO_PREFER = 2;
++    private static final long PREFER_MS = 30 * 60 * 1000L;
++
++    private final String baseUrl;
++    private final HttpInterfaceManager httpInterfaceManager;
++
++    private int consecutiveFailures;
++    private long preferredUntil;
++
++    public YtdlpFallback(@NotNull String baseUrl) {
++        this.baseUrl = baseUrl.endsWith("/") ? baseUrl : baseUrl + "/";
++        // Not the YouTube interface manager: its filter adds YouTube headers to every request.
++        this.httpInterfaceManager = HttpClientTools.createCookielessThreadLocalManager();
++        this.httpInterfaceManager.configureRequests(config -> RequestConfig.copy(config)
++            .setConnectTimeout(CONNECT_TIMEOUT_MS)
++            .setSocketTimeout(RESPONSE_TIMEOUT_MS)
++            .build());
++    }
++
++    @NotNull
++    public HttpInterface getInterface() {
++        return httpInterfaceManager.getInterface();
++    }
++
++    @NotNull
++    public URI getAudioUrl(@NotNull String videoId) {
++        return URI.create(baseUrl + "audio/" + videoId);
++    }
++
++    /** Whether the fallback should be tried before the clients. */
++    public synchronized boolean isPreferred() {
++        return System.currentTimeMillis() < preferredUntil;
++    }
++
++    /** The first client failed on a track the fallback could play. */
++    public synchronized void onClientFailed() {
++        if (++consecutiveFailures >= FAILURES_TO_PREFER) {
++            preferredUntil = System.currentTimeMillis() + PREFER_MS;
++            log.warn("The YouTube clients failed on {} tracks in a row, using yt-dlp first for {} minutes.",
++                consecutiveFailures, PREFER_MS / 60_000);
++        }
++    }
++
++    /** The first client played a track without help. */
++    public synchronized void onClientWorked() {
++        consecutiveFailures = 0;
++        preferredUntil = 0;
++    }
++
++    @Override
++    public void close() throws IOException {
++        httpInterfaceManager.close();
++    }
++}
+diff --git a/common/src/main/java/dev/lavalink/youtube/track/YoutubeAudioTrack.java b/common/src/main/java/dev/lavalink/youtube/track/YoutubeAudioTrack.java
+index 48f7641..fd85771 100644
+--- a/common/src/main/java/dev/lavalink/youtube/track/YoutubeAudioTrack.java
++++ b/common/src/main/java/dev/lavalink/youtube/track/YoutubeAudioTrack.java
+@@ -8,6 +8,7 @@ import com.sedmelluq.discord.lavaplayer.tools.FriendlyException;
+ import com.sedmelluq.discord.lavaplayer.tools.FriendlyException.Severity;
+ import com.sedmelluq.discord.lavaplayer.tools.JsonBrowser;
+ import com.sedmelluq.discord.lavaplayer.tools.io.HttpInterface;
++import com.sedmelluq.discord.lavaplayer.tools.io.PersistentHttpStream;
+ import com.sedmelluq.discord.lavaplayer.track.AudioTrack;
+ import com.sedmelluq.discord.lavaplayer.track.AudioTrackInfo;
+ import com.sedmelluq.discord.lavaplayer.track.DelegatedAudioTrack;
+@@ -23,8 +24,10 @@ import dev.lavalink.youtube.sabr.SabrStream;
+ import dev.lavalink.youtube.track.format.StreamFormat;
+ import dev.lavalink.youtube.track.format.TrackFormats;
+ import org.apache.http.Header;
++import org.apache.http.HttpResponse;
+ import org.apache.http.client.methods.CloseableHttpResponse;
+ import org.apache.http.client.methods.HttpGet;
++import org.apache.http.util.EntityUtils;
+ import org.jetbrains.annotations.NotNull;
+ import org.jetbrains.annotations.Nullable;
+ import org.slf4j.Logger;
+@@ -113,6 +116,16 @@ public class YoutubeAudioTrack extends DelegatedAudioTrack {
+       }
+ 
+       List<ClientException> exceptions = new ArrayList<>();
++      // Live streams have no end to download up to.
++      YtdlpFallback fallback = trackInfo.isStream ? null : sourceManager.getYtdlpFallback();
++
++      if (fallback != null && fallback.isPreferred()) {
++        if (processWithFallback(localExecutor, fallback, false)) {
++          return;
++        }
++
++        fallback = null;
++      }
+ 
+       for (Client client : clients) {
+         if (!client.supportsFormatLoading()) {
+@@ -122,26 +135,32 @@ public class YoutubeAudioTrack extends DelegatedAudioTrack {
+         httpInterface.getContext().setAttribute(Client.OAUTH_CLIENT_ATTRIBUTE, client.supportsOAuth());
+ 
+         try {
++          continueFromCurrentPosition(localExecutor);
+           processWithVisitorRetry(localExecutor, httpInterface, client);
++
++          if (exceptions.isEmpty() && fallback != null) {
++            fallback.onClientWorked();
++          }
++
+           return;
+         } catch (CannotBeLoaded e) {
+           throw e;
+         } catch (Exception e) {
+           log.debug("Client \"{}\" failed during playback storing and proceeding", client.getIdentifier(), e);
+-          if (e instanceof ScriptExtractionException) {
+-            // If we're still early in playback, we can try another client
+-            if (localExecutor.getPosition() >= BAD_STREAM_POSITION_THRESHOLD_MS) {
+-              throw e;
+-            }
+-          } else if ("Not success status code: 403".equals(e.getMessage()) ||
+-                  "Invalid status code for player api response: 400".equals(e.getMessage())) {
+-            // As long as the executor position has not surpassed the threshold for which
+-            // a stream is considered unrecoverable, we can try to renew the playback URL with
+-            // another client.
+-            if (localExecutor.getPosition() >= BAD_STREAM_POSITION_THRESHOLD_MS) {
+-              throw e;
++
++          if (isInterruption(e)) {
++            throw e;
++          }
++
++          // Before the other clients: YouTube stops their streams after a minute.
++          if (fallback != null) {
++            if (processWithFallback(localExecutor, fallback, true)) {
++              return;
+             }
++
++            fallback = null;
+           }
++
+           exceptions.add(new ClientException(e.getMessage(), client, e));
+         }
+       }
+@@ -154,6 +173,77 @@ public class YoutubeAudioTrack extends DelegatedAudioTrack {
+     }
+   }
+ 
++  /**
++   * Plays the audio yt-dlp downloads, continuing from the current position.
++   *
++   * @param clientFailed whether this is because a client just failed on this track
++   * @return false if the fallback could not play it either. The caller reports its own error then.
++   */
++  private boolean processWithFallback(LocalAudioTrackExecutor localExecutor,
++                                      YtdlpFallback fallback,
++                                      boolean clientFailed) throws Exception {
++    log.info("Asking yt-dlp for {} (position {} ms)", getIdentifier(), localExecutor.getPosition());
++
++    try (HttpInterface httpInterface = fallback.getInterface();
++         PersistentHttpStream stream = new PersistentHttpStream(httpInterface, fallback.getAudioUrl(getIdentifier()), null)) {
++      int statusCode = stream.checkStatusCode();
++      HttpResponse response = stream.getCurrentResponse();
++
++      if (statusCode != 200) {
++        throw new IOException("yt-dlp fallback returned " + statusCode + ": " + EntityUtils.toString(response.getEntity()));
++      }
++
++      if (clientFailed) {
++        fallback.onClientFailed();
++      }
++
++      log.info("Playing {} from yt-dlp, from {} ms", getIdentifier(), localExecutor.getPosition());
++      continueFromCurrentPosition(localExecutor);
++
++      if (response.getEntity().getContentType().getValue().endsWith("/webm")) {
++        processDelegate(new MatroskaAudioTrack(trackInfo, stream), localExecutor);
++      } else {
++        processDelegate(new MpegAudioTrack(trackInfo, stream), localExecutor);
++      }
++
++      return true;
++    } catch (Exception e) {
++      if (isInterruption(e)) {
++        throw e;
++      }
++
++      log.warn("yt-dlp fallback failed for {}: {}", getIdentifier(), e.getMessage());
++      return false;
++    }
++  }
++
++  /**
++   * Makes the next stream start where the listener is now, instead of at the beginning. The audio
++   * that is still buffered keeps playing until the new stream has some.
++   */
++  private static void continueFromCurrentPosition(LocalAudioTrackExecutor localExecutor) {
++    long position = localExecutor.getPosition();
++
++    if (position > 0) {
++      localExecutor.setPosition(position);
++    }
++  }
++
++  /** Whether playback failed because the track was stopped, rather than because of the stream. */
++  private static boolean isInterruption(Throwable throwable) {
++    if (Thread.currentThread().isInterrupted()) {
++      return true;
++    }
++
++    for (Throwable t = throwable; t != null; t = t.getCause()) {
++      if (t instanceof InterruptedException) {
++        return true;
++      }
++    }
++
++    return false;
++  }
++
+   /**
+    * Plays with {@code client}. If its stream URL is refused (403) before any audio was played, the
+    * VISIONOS visitor id may be one whose URLs YouTube caps at 1 MiB: swap it for a fresh one and try the same
+diff --git a/plugin/src/main/java/dev/lavalink/youtube/plugin/YoutubeConfig.java b/plugin/src/main/java/dev/lavalink/youtube/plugin/YoutubeConfig.java
+index f815dbd..127584d 100644
+--- a/plugin/src/main/java/dev/lavalink/youtube/plugin/YoutubeConfig.java
++++ b/plugin/src/main/java/dev/lavalink/youtube/plugin/YoutubeConfig.java
+@@ -16,6 +16,7 @@ public class YoutubeConfig {
+     private boolean allowDirectPlaylistIds = true;
+     private YoutubeRemoteCipherConfig remoteCipher;
+     private YoutubeRemotePoTokenConfig remotePot;
++    private YoutubeYtdlpFallbackConfig ytdlpFallback;
+     private String[] clients;
+     private Map<String, ClientOptions> clientOptions = new HashMap<>();
+     private YoutubeOauthConfig oauth = null;
+@@ -92,4 +93,12 @@ public class YoutubeConfig {
+         this.remotePot = remotePot;
+     }
+ 
++    public YoutubeYtdlpFallbackConfig getYtdlpFallback() {
++        return ytdlpFallback;
++    }
++
++    public void setYtdlpFallback(YoutubeYtdlpFallbackConfig ytdlpFallback) {
++        this.ytdlpFallback = ytdlpFallback;
++    }
++
+ }
+diff --git a/plugin/src/main/java/dev/lavalink/youtube/plugin/YoutubePluginLoader.java b/plugin/src/main/java/dev/lavalink/youtube/plugin/YoutubePluginLoader.java
+index 88a7d47..cb3c249 100644
+--- a/plugin/src/main/java/dev/lavalink/youtube/plugin/YoutubePluginLoader.java
++++ b/plugin/src/main/java/dev/lavalink/youtube/plugin/YoutubePluginLoader.java
+@@ -176,6 +176,13 @@ public class YoutubePluginLoader implements AudioPlayerManagerConfiguration {
+                 log.info("Using remote poToken service with url \"{}\"", poTokenConfig.getUrl());
+                 sourceOptions.setRemotePoToken(poTokenConfig.getUrl(), poTokenConfig.getPass());
+             }
++
++            YoutubeYtdlpFallbackConfig fallbackConfig = youtubeConfig.getYtdlpFallback();
++
++            if (fallbackConfig != null && fallbackConfig.getUrl() != null) {
++                log.info("Using yt-dlp fallback with url \"{}\"", fallbackConfig.getUrl());
++                sourceOptions.setYtdlpFallback(fallbackConfig.getUrl());
++            }
+         }
+ 
+         final YoutubeAudioSourceManager source = new YoutubeAudioSourceManager(sourceOptions, clients);
+diff --git a/plugin/src/main/java/dev/lavalink/youtube/plugin/YoutubeRestHandler.java b/plugin/src/main/java/dev/lavalink/youtube/plugin/YoutubeRestHandler.java
+index 106c971..7e84141 100644
+--- a/plugin/src/main/java/dev/lavalink/youtube/plugin/YoutubeRestHandler.java
++++ b/plugin/src/main/java/dev/lavalink/youtube/plugin/YoutubeRestHandler.java
+@@ -7,6 +7,7 @@ import com.sedmelluq.discord.lavaplayer.tools.io.HttpInterface;
+ import dev.lavalink.youtube.CannotBeLoaded;
+ import dev.lavalink.youtube.ClientInformation;
+ import dev.lavalink.youtube.YoutubeAudioSourceManager;
++import dev.lavalink.youtube.clients.VisionOs;
+ import dev.lavalink.youtube.clients.skeleton.Client;
+ import dev.lavalink.youtube.plugin.rest.MinimalConfigRequest;
+ import dev.lavalink.youtube.plugin.rest.MinimalConfigResponse;
+@@ -122,6 +123,7 @@ public class YoutubeRestHandler {
+                 transformed = client.transformPlaybackUri(selectedFormat.getUrl(), resolved, formats.getPoToken());
+             }
+ 
++            String visitorData = source.getVisitorData();
+             YoutubePersistentHttpStream httpStream = new YoutubePersistentHttpStream(httpInterface, transformed, selectedFormat.getContentLength());
+ 
+             boolean streamValidated = false;
+@@ -136,6 +138,11 @@ public class YoutubeRestHandler {
+             } catch (Throwable t) {
+                 if ("Not success status code: 403".equals(t.getMessage())) {
+                     log.debug("REST streaming with {} for {} returned status code 403 when opening video stream", client.getIdentifier(), videoId);
++
++                    // Same as YoutubeAudioTrack: the visitor id is probably a bad one, so the next request gets a new one.
++                    if (client instanceof VisionOs && visitorData != null) {
++                        source.getContextFilter().discardVisitorData(visitorData);
++                    }
+                 } else {
+                     IOUtils.closeQuietly(httpStream, httpInterface);
+                     throw t;
+diff --git a/plugin/src/main/java/dev/lavalink/youtube/plugin/YoutubeYtdlpFallbackConfig.java b/plugin/src/main/java/dev/lavalink/youtube/plugin/YoutubeYtdlpFallbackConfig.java
+new file mode 100644
+index 0000000..93bbd43
+--- /dev/null
++++ b/plugin/src/main/java/dev/lavalink/youtube/plugin/YoutubeYtdlpFallbackConfig.java
+@@ -0,0 +1,13 @@
++package dev.lavalink.youtube.plugin;
++
++public class YoutubeYtdlpFallbackConfig {
++    private String url;
++
++    public String getUrl() {
++        return url;
++    }
++
++    public void setUrl(String url) {
++        this.url = url;
++    }
++}
+-- 
+2.56.1
+

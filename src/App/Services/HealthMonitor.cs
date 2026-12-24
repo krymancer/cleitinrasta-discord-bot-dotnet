@@ -11,8 +11,8 @@ namespace App.Services;
 public sealed record HealthCheckResult(DateTimeOffset At, bool Healthy, string Details);
 
 /// <summary>
-/// Watches the Lavalink connection and periodically checks that YouTube still answers,
-/// reporting only when the state changes (broken → alert, fixed → all clear).
+/// Watches the Lavalink connection and periodically checks that YouTube songs can still be found
+/// and downloaded, reporting only when the state changes (broken → alert, fixed → all clear).
 /// </summary>
 public sealed class HealthMonitor : BackgroundService
 {
@@ -20,15 +20,17 @@ public sealed class HealthMonitor : BackgroundService
     private const string ProbeVideo = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
 
     private readonly IAudioService _audioService;
+    private readonly PlaybackProbe _probe;
     private readonly AlertService _alerts;
     private readonly AlertOptions _options;
     private readonly ILogger<HealthMonitor> _logger;
     private bool _connectionLost;
-    private bool _youTubeBroken;
+    private readonly HashSet<string> _broken = [];
 
-    public HealthMonitor(IAudioService audioService, AlertService alerts, IOptions<AlertOptions> options, ILogger<HealthMonitor> logger)
+    public HealthMonitor(IAudioService audioService, PlaybackProbe probe, AlertService alerts, IOptions<AlertOptions> options, ILogger<HealthMonitor> logger)
     {
         _audioService = audioService;
+        _probe = probe;
         _alerts = alerts;
         _options = options.Value;
         _logger = logger;
@@ -64,45 +66,61 @@ public sealed class HealthMonitor : BackgroundService
 
     public async Task<HealthCheckResult> CheckYouTubeAsync(CancellationToken cancellationToken = default)
     {
-        string details;
-        bool healthy;
+        var search = CheckSearchAsync(cancellationToken);
+        var plugin = _probe.CheckPluginAsync(cancellationToken);
+        var backup = _probe.HasBackup ? _probe.CheckBackupAsync(cancellationToken) : Task.FromResult<string?>("not set up");
+        await Task.WhenAll(search, plugin, backup);
 
+        // Songs play as long as search and one of the two ways to get audio work.
+        var healthy = search.Result is null && (plugin.Result is null || backup.Result is null);
+        var details = $"Search: {search.Result ?? "OK"}\nAudio: {plugin.Result ?? "OK"}\nAudio backup (yt-dlp): {backup.Result ?? "OK"}";
+        var result = new HealthCheckResult(DateTimeOffset.UtcNow, healthy, details);
+        LastCheck = result;
+
+        await ReportChangeAsync("youtube-health", !healthy, "YouTube is broken",
+            $"Songs can't be played.\n\n{details}\n\nyt-dlp updates itself, so this may fix itself within a day. See docs/youtube-playback.md.",
+            "YouTube is working again");
+
+        if (_probe.HasBackup && healthy)
+        {
+            await ReportChangeAsync("youtube-plugin", plugin.Result is not null, "Songs are playing through the yt-dlp backup",
+                $"Lavalink's YouTube plugin stopped working. Music still plays, but songs may start a few seconds later.\n\n{details}",
+                "Lavalink's YouTube plugin is working again");
+            await ReportChangeAsync("youtube-backup", backup.Result is not null, "The yt-dlp backup isn't working",
+                $"Music still plays, but would stop if Lavalink's YouTube plugin broke too.\n\n{details}",
+                "The yt-dlp backup is working again");
+        }
+
+        _logger.LogInformation("YouTube health check: {Healthy} ({Details})", healthy ? "OK" : "FAILED", details);
+        return result;
+    }
+
+    private async Task<string?> CheckSearchAsync(CancellationToken cancellationToken)
+    {
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(TimeSpan.FromSeconds(20));
 
             var search = await _audioService.Tracks.LoadTracksAsync(ProbeSearch, TrackSearchMode.YouTube, cancellationToken: timeout.Token);
-            var video = await _audioService.Tracks.LoadTracksAsync(ProbeVideo, TrackSearchMode.None, cancellationToken: timeout.Token);
+            if (search.Count == 0)
+                return Describe(search);
 
-            healthy = search.Count > 0 && video.Track is not null;
-            details = healthy
-                ? $"Search returned {search.Count} results; video lookup OK."
-                : $"Search: {Describe(search)}\nVideo lookup: {Describe(video)}";
+            var video = await _audioService.Tracks.LoadTracksAsync(ProbeVideo, TrackSearchMode.None, cancellationToken: timeout.Token);
+            return video.Track is null ? $"video lookup {Describe(video)}" : null;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            healthy = false;
-            details = $"{ex.GetType().Name}: {ex.Message}";
+            return $"{ex.GetType().Name}: {ex.Message}";
         }
+    }
 
-        var result = new HealthCheckResult(DateTimeOffset.UtcNow, healthy, details);
-        LastCheck = result;
-
-        if (!healthy && !_youTubeBroken)
-        {
-            _youTubeBroken = true;
-            await _alerts.ReportAsync("youtube-health", "YouTube check failed",
-                $"The background check couldn't load YouTube.\n\n{details}\n\nSee docs/youtube-playback.md for the usual fixes.");
-        }
-        else if (healthy && _youTubeBroken)
-        {
-            _youTubeBroken = false;
-            await _alerts.ReportAsync("youtube-health", "YouTube is working again", details, resolved: true);
-        }
-
-        _logger.LogInformation("YouTube health check: {Healthy} ({Details})", healthy ? "OK" : "FAILED", details);
-        return result;
+    private async Task ReportChangeAsync(string key, bool broken, string title, string details, string resolvedTitle)
+    {
+        if (broken && _broken.Add(key))
+            await _alerts.ReportAsync(key, title, details);
+        else if (!broken && _broken.Remove(key))
+            await _alerts.ReportAsync(key, resolvedTitle, LastCheck?.Details ?? string.Empty, resolved: true);
     }
 
     private static string Describe(TrackLoadResult result) => result.IsFailed

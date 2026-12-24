@@ -15,6 +15,9 @@ plugins:
       userAgent: "cleitinrasta-local"
     remotePot:
       url: "http://webpo:8080"
+    # When the first client fails, even mid-song, play yt-dlp's download of the song instead.
+    ytdlpFallback:
+      url: "http://ytdlp-audio:8080"
     # VISIONOS first (playback only): the web clients use SABR and stop ~60s in.
     clients:
       - VISIONOS
@@ -72,7 +75,8 @@ lavalink:
     frameBufferDurationMs: 5000
     opusEncodingQuality: 10
     resamplingQuality: LOW
-    trackStuckThresholdMs: 10000
+    # Longer than a yt-dlp download of a normal song.
+    trackStuckThresholdMs: 20000
     useSeekGhosting: true
     youtubePlaylistLoadLimit: 6
     playerUpdateInterval: 5

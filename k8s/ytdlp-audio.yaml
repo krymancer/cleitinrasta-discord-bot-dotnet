@@ -1,0 +1,79 @@
+# yt-dlp behind HTTP: what Lavalink plays from when its YouTube plugin fails. See docs/youtube-playback.md.
+# It installs newer yt-dlp builds by itself, so it runs without secrets, privileges or a service account token.
+# The image tag only changes with docker/ytdlp-audio: bump it here and in .github/workflows/ytdlp-audio-image.yml.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ytdlp-audio
+  namespace: discord-bot
+  labels:
+    app: ytdlp-audio
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: ytdlp-audio
+  template:
+    metadata:
+      labels:
+        app: ytdlp-audio
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+      containers:
+        - name: ytdlp-audio
+          image: ghcr.io/krymancer/cleitinrasta-ytdlp-audio:v1
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8080
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            periodSeconds: 30
+            timeoutSeconds: 5
+          resources:
+            requests:
+              memory: 128Mi
+              cpu: 50m
+            limits:
+              memory: 768Mi
+              cpu: "1"
+      volumes:
+        # Downloaded songs (at most 1 GB, oldest removed first) and the current yt-dlp.
+        - name: data
+          emptyDir:
+            sizeLimit: 3Gi
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ytdlp-audio
+  namespace: discord-bot
+spec:
+  selector:
+    app: ytdlp-audio
+  ports:
+    - port: 8080
+      targetPort: 8080

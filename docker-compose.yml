@@ -17,6 +17,18 @@ services:
       retries: 6
       start_period: 20s
 
+  # Lavalink plays from this when its YouTube plugin fails. It keeps yt-dlp up to date by itself.
+  ytdlp-audio:
+    build:
+      context: ./docker/ytdlp-audio
+    image: ghcr.io/krymancer/cleitinrasta-ytdlp-audio:v1
+    container_name: ytdlp-audio
+    restart: unless-stopped
+    volumes:
+      - /data
+    networks:
+      - bot-network
+
   lavalink:
     build:
       context: .
@@ -27,6 +39,8 @@ services:
     depends_on:
       webpo:
         condition: service_healthy
+      ytdlp-audio:
+        condition: service_started
     environment:
       SPOTIFY_CLIENT_ID: ${SPOTIFY_CLIENT_ID:-}
       SPOTIFY_CLIENT_SECRET: ${SPOTIFY_CLIENT_SECRET:-}
@@ -50,6 +64,7 @@ services:
         condition: service_healthy
     environment:
       - Discord__Token=${DISCORD_TOKEN}
+      - AudioBackup__BaseAddress=http://ytdlp-audio:8080
       - GoogleMeet__ClientId=${GOOGLE_MEET_CLIENT_ID:-}
       - GoogleMeet__ClientSecret=${GOOGLE_MEET_CLIENT_SECRET:-}
       - GoogleMeet__RefreshToken=${GOOGLE_MEET_REFRESH_TOKEN:-}

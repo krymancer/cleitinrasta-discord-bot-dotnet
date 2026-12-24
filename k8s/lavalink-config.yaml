@@ -27,6 +27,10 @@ data:
         # visitorData pair from 1.18.2 is gone on this plugin.
         remotePot:
           url: "http://webpo-generator.discord-bot.svc.cluster.local:8080"
+        # When the first client fails, even mid-song, play yt-dlp's download of the song instead
+        # (docker/ytdlp-audio, it updates itself). See docs/youtube-playback.md.
+        ytdlpFallback:
+          url: "http://ytdlp-audio.discord-bot.svc.cluster.local:8080"
         # VISIONOS first: it gets a direct googlevideo URL (no PoToken, no
         # cipher) and plays the whole track. Since Dec 2026 every web client
         # (WEBEMBEDDED, WEB, MWEB, TV) gets a SABR stream that stops after 60s
@@ -95,7 +99,8 @@ data:
         frameBufferDurationMs: 5000
         opusEncodingQuality: 10
         resamplingQuality: LOW
-        trackStuckThresholdMs: 10000
+        # Longer than a yt-dlp download of a normal song.
+        trackStuckThresholdMs: 20000
         useSeekGhosting: true
         youtubePlaylistLoadLimit: 6
         playerUpdateInterval: 5

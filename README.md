@@ -63,6 +63,6 @@ Set `Alerts:ChannelId` (e.g. your `#logs` channel) and/or `Alerts:UserId` (DMs y
 - a song "finishes" well before its length (how the YouTube SABR breakage showed up, see `docs/youtube-playback.md`),
 - a track gets stuck,
 - the connection to Lavalink drops / comes back,
-- the background YouTube check (every `Alerts:HealthCheckMinutes`, default 30) starts failing / recovers.
+- the background YouTube check (every `Alerts:HealthCheckMinutes`, default 30) starts failing / recovers. It downloads a song through Lavalink's plugin and through the yt-dlp backup, so you hear about a breakage while music still plays (see `docs/youtube-playback.md`).
 
 The same problem is reported at most once every `Alerts:CooldownMinutes` (default 30). In docker-compose use `ALERTS_CHANNEL_ID` / `ALERTS_USER_ID`; in k8s add those keys to `discord-bot-secret`.
