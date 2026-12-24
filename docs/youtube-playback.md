@@ -51,7 +51,9 @@ baked in) and drop the `fetch-youtube-plugin` initContainer. Make that GHCR
 package public, same as the bot image.
 
 CI also publishes `ghcr.io/krymancer/cleitinrasta-webpo-generator:yt-pr229`
-from `docker/webpo-generator/Dockerfile` for a faster webpo start later.
+from `docker/webpo-generator/Dockerfile` for a faster webpo start later. Both images are
+rebuilt only when their own files change; to pick up a newer base image, run their
+workflows by hand (`webpo image`, `lavalink image`).
 
 ## One-step rollback to plugin 1.18.2
 
