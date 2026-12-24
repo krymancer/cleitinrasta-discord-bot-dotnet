@@ -1,9 +1,40 @@
-# YouTube playback: remote PoToken (PR 229)
+# YouTube playback
+
+## How a song plays
+
+1. Lavalink's YouTube plugin streams it with its first client, `VISIONOS`. Songs start in 1-3s.
+2. If that fails, at the start or in the middle of a song, the plugin asks the **`ytdlp-audio`** service
+   (`docker/ytdlp-audio`) for the song and continues from the same second. The service downloads the whole
+   song with yt-dlp first, which takes about 9s (11s for an hour-long video). Up to 5s of that is covered by
+   Lavalink's buffer, so a cut in the middle of a song is about 3s of silence.
+3. If that fails too, the plugin tries its other clients.
+
+After two songs in a row needed step 2, the plugin goes straight to yt-dlp for 30 minutes, then gives
+`VISIONOS` another try. Meanwhile the bot tells the service which song is next, so it is already downloaded.
+
+Every breakage below was YouTube changing something for the one client that worked, and needed a new plugin
+build. yt-dlp gets the same breakages but fixes them quickly, and the service installs newer nightlies by
+itself: at startup, daily, and when a download fails (at most hourly). It only switches to a version that can
+download a test video. It has no secrets and no Kubernetes token, because it runs code nobody here reviewed.
+
+### When something is wrong
+
+- `/status check:True` downloads a song both ways and shows which one works. The bot does the same every
+  30 minutes and reports changes, if `Alerts` is configured (see the README).
+- "Songs are playing through the yt-dlp backup": not urgent. Fix the plugin when convenient: see which client
+  yt-dlp uses (`uvx yt-dlp@latest -v -f bestaudio <url>`) and compare it with `third_party/patches/0001`.
+- "YouTube is broken": see `kubectl logs -n discord-bot deploy/ytdlp-audio`. Restarting it makes it look for
+  a new yt-dlp right away.
+- Lavalink logs `Asking yt-dlp for <id>` each time it needs the service.
+
+# History
+
+## Remote PoToken (PR 229)
 
 Argo CD application **`discord-bot`** syncs repository path **`k8s`** from **`main`**.
 Apply that whole directory together — do not sync a subset of these files.
 
-## Why 1.18.2 still 403s
+### Why 1.18.2 still 403s
 
 YouTube now requires a **per-video / GVS PoToken**. Plugin **1.18.2** can only
 attach one static visitor-bound token (`lavalink-pot` + CronJob). Finding a
@@ -13,7 +44,7 @@ is rejected (`AllClientsFailedException`, MWEB 403, ANDROID “requires login”
 A manual `potoken-renew` on 2026-08-29 produced a new token hash and Lavalink
 loaded it. Playback still 403’d. This is not an expired token or a dead CronJob.
 
-## What this change does
+### What this change does
 
 1. Loads the unreleased [youtube-source PR 229](https://github.com/lavalink-devs/youtube-source/pull/229)
    plugin JAR (`third_party/youtube-plugin-pr229-1ddb648.jar`, built from
@@ -32,13 +63,12 @@ Logs showed `Generating remote pot for content binding: dQw4w9WgXcQ`.
 
 ## Deploy via Argo
 
-1. Merge to `main` so `third_party/youtube-plugin-pr229-1ddb648-p3.jar` is
+1. Merge to `main` so `third_party/youtube-plugin-pr229-1ddb648-p4.jar` is
    fetchable from GitHub raw (the Lavalink initContainer URL points at `main`).
 2. Sync Argo app **`discord-bot`** (path `k8s`, dest `main`). Enable **prune**
    so `bgutil-pot-provider` / `potoken-renew` / `potoken-renewer` go away.
-3. `webpo-generator` uses public `node:24-bookworm-slim` and installs
-   webpo-generator at first start (allow ~1–2 minutes for `npm ci`).
-   Lavalink waits on `/health`.
+3. `webpo-generator` and `ytdlp-audio` run the images CI builds from `docker/`.
+   Lavalink waits up to a minute for webpo-generator, then starts without it.
 4. Confirm Lavalink logs:
    - `Using remote poToken service with url "http://webpo-generator..."`
    - `Using remote cipher server with url "https://cipher.kikkia.dev"`
@@ -50,10 +80,8 @@ image to the CI-built `ghcr.io/krymancer/cleitinrasta-lavalink:yt-pr229` (plugin
 baked in) and drop the `fetch-youtube-plugin` initContainer. Make that GHCR
 package public, same as the bot image.
 
-CI also publishes `ghcr.io/krymancer/cleitinrasta-webpo-generator:yt-pr229`
-from `docker/webpo-generator/Dockerfile` for a faster webpo start later. Both images are
-rebuilt only when their own files change; to pick up a newer base image, run their
-workflows by hand (`webpo image`, `lavalink image`).
+The images are rebuilt only when their own files change; to pick up a newer base image, run
+their workflows by hand (`webpo image`, `lavalink image`, `ytdlp-audio image`).
 
 ## One-step rollback to plugin 1.18.2
 

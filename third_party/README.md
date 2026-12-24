@@ -1,6 +1,6 @@
 # Vendored YouTube plugin (PR 229 + patches)
 
-`youtube-plugin-pr229-1ddb648-p3.jar` is the Lavalink plugin built from
+`youtube-plugin-pr229-1ddb648-p4.jar` is the Lavalink plugin built from
 [lavalink-devs/youtube-source#229](https://github.com/lavalink-devs/youtube-source/pull/229)
 (`ashton045/youtube-source` `feat/sabr-support` at
 `1ddb648257d5b547aa1e2dfb8104edf6cb1089be`) with `patches/` applied on top.
@@ -24,6 +24,10 @@ fresh visitor id when its stream URL is refused. About 1 in 10 visitor ids gets
 URLs capped at 1 MiB, and without this one would break playback until the next
 10-minute refresh.
 
+`patches/0004-fall-back-to-yt-dlp.patch` adds `ytdlpFallback.url`: when the first client fails, at the start
+or mid-song, the plugin plays the song from the `ytdlp-audio` service (`docker/ytdlp-audio`) instead, from the
+same position. The other clients are only tried after that, and also continue instead of starting over.
+
 ## How this JAR was built
 
 ```bash
@@ -38,7 +42,7 @@ webpo-generator, so tests are skipped). It needs JDK 17+; without one, run it in
 SHA-256:
 
 ```
-26e3dbcf7b2230ba1b0935a3435b7fd10b9ebdcb61883c9f522039a2a8f1bc01
+cf5147c042ec3f0bbc157943c9b8c861d6b3afbf631ed77818824d346b4cfc3c
 ```
 
 The checksum is pinned in `k8s/deployment.yaml` (`PLUGIN_SHA256`). Update both

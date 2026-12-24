@@ -29,9 +29,9 @@ spec:
               echo "$PLUGIN_SHA256  /plugins/youtube-plugin.jar" | sha256sum -c
           env:
             - name: PLUGIN_URL
-              value: "https://raw.githubusercontent.com/krymancer/cleitinrasta-discord-bot-dotnet/main/third_party/youtube-plugin-pr229-1ddb648-p3.jar"
+              value: "https://raw.githubusercontent.com/krymancer/cleitinrasta-discord-bot-dotnet/main/third_party/youtube-plugin-pr229-1ddb648-p4.jar"
             - name: PLUGIN_SHA256
-              value: "26e3dbcf7b2230ba1b0935a3435b7fd10b9ebdcb61883c9f522039a2a8f1bc01"
+              value: "cf5147c042ec3f0bbc157943c9b8c861d6b3afbf631ed77818824d346b4cfc3c"
           volumeMounts:
             - name: plugins
               mountPath: /plugins
@@ -42,12 +42,13 @@ spec:
             - |
               set -euo pipefail
               apk add --no-cache curl
+              # Songs normally play without it, so start anyway if it doesn't come up.
               i=0
               until curl -fsS http://webpo-generator.discord-bot.svc.cluster.local:8080/health; do
                 i=$((i + 1))
-                if [ "$i" -gt 80 ]; then
-                  echo "timeout waiting for webpo-generator"
-                  exit 1
+                if [ "$i" -gt 20 ]; then
+                  echo "webpo-generator is not up, starting without it"
+                  exit 0
                 fi
                 echo "waiting for webpo-generator ($i)"
                 sleep 3
@@ -150,6 +151,8 @@ spec:
                   name: discord-bot-secret
                   key: GOOGLE_MEET_REFRESH_TOKEN
                   optional: true
+            - name: AudioBackup__BaseAddress
+              value: "http://ytdlp-audio.discord-bot.svc.cluster.local:8080"
             # Optional: channel / user to report playback problems to.
             - name: Alerts__ChannelId
               valueFrom:

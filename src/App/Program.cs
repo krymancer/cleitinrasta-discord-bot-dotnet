@@ -36,6 +36,8 @@ var builder = Host.CreateDefaultBuilder(args)
         services.AddSingleton<AutoplayService>();
         services.Configure<AlertOptions>(context.Configuration.GetSection(AlertOptions.SectionName));
         services.AddSingleton<AlertService>();
+        services.Configure<AudioBackupOptions>(context.Configuration.GetSection(AudioBackupOptions.SectionName));
+        services.AddSingleton<PlaybackProbe>();
         services.AddSingleton<HealthMonitor>();
         services.AddHostedService(provider => provider.GetRequiredService<HealthMonitor>());
         services.AddSingleton<NowPlayingPanel>();

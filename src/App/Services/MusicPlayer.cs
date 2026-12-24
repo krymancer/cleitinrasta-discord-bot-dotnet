@@ -48,6 +48,7 @@ public sealed class MusicPlayer : QueuedLavalinkPlayer
     private readonly PlayerSessionService? _sessions;
     private readonly AutoplayService? _autoplay;
     private readonly AlertService? _alerts;
+    private readonly PlaybackProbe? _probe;
     private readonly ILogger _logger;
 
     private DateTimeOffset _trackStartedAt;
@@ -63,6 +64,7 @@ public sealed class MusicPlayer : QueuedLavalinkPlayer
         _autoplay = properties.ServiceProvider?.GetService<AutoplayService>();
         _sessions = properties.ServiceProvider?.GetService<PlayerSessionService>();
         _alerts = properties.ServiceProvider?.GetService<AlertService>();
+        _probe = properties.ServiceProvider?.GetService<PlaybackProbe>();
         _logger = properties.Logger;
     }
 
@@ -83,6 +85,9 @@ public sealed class MusicPlayer : QueuedLavalinkPlayer
 
         if (_panel is not null)
             await RunSafeAsync(() => _panel.PostAsync(this), "post the Now Playing panel");
+
+        if (_probe is not null && Queue.Count > 0 && Queue[0].Track is { } next)
+            await RunSafeAsync(() => _probe.HintNextAsync(next, cancellationToken), "hint the next song");
     }
 
     /// <summary>The next track starts part-way through (restore after restart), so don't flag a short play time.</summary>
